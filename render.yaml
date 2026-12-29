@@ -7,3 +7,8 @@ services:
     buildCommand: npm install
     startCommand: npm start
     healthCheckPath: /api/class
+    envVars:
+      - key: TEACHER_PASSWORD
+        sync: false
+      - key: DATABASE_URL
+        sync: false

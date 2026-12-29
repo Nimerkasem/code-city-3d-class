@@ -271,9 +271,10 @@ window.Game = {CARS, COLORS, place, pose: () => run.pose, busy: () => !!ghosts, 
   state: () => ({lv, vr, up, phase, mode: run.mode, line: nowLine, src: (demo ?? area.value).slice(0, 6000), stars: S.stars, att: S.att, errs: S.errs}),
   hold: v => { held = v; $('panel').inert = v; if (v) area.blur(); prev = undefined; },
   // בכיתה ההתקדמות נשמרת בנפרד מהמשחק האישי
+  swap: () => Game.enter('code-city-3d', S.mode, S.car, S.col),
   enter: (key, mode, car, col) => { KEY = key; const old = {tod: S.tod, hints: S.hints}; S = {lv: 0, codes: {}, stars: {}, att: {}, errs: {}, bugs: [0, 0, 0, 0], all: false, ...old}; predicted = {}; try { restore(JSON.parse(localStorage.getItem(KEY))); } catch {} S.mode = mode; S.car = car; S.col = col; closeMap(); garage(); dress(); camMode = 'chase'; press($('cams'), $('cams').firstElementChild); document.body.classList.remove('topc'); setGrid(); go(track_().includes(S.lv) ? S.lv : track_()[0]); },
   // בסוף השיעור ההתקדמות מצטרפת למשחק האישי
-  adopt: () => { let o = {}; KEY = 'code-city-3d'; try { o = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {} for (let i = 0; i < 12; i++) if (o.stars?.[i]) S.stars[i] = [0, 1, 2].map(k => +!!(stars(i)[k] || o.stars[i][k])); S.codes = {...o.codes, ...S.codes}; save(); head(); }};
+  adopt: () => { let o = {}; KEY = 'code-city-3d'; try { o = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {} for (let i = 0; i < 12; i++) if (o.stars?.[i]) S.stars[i] = [0, 1, 2].map(k => +!!(stars(i)[k] || o.stars[i][k])); S.codes = {...o.codes, ...S.codes}; S.att = o.att || {}; S.errs = o.errs || {}; save(); head(); }};
 const hot = window.claude?.hot; hot?.snapshot?.(() => S);
 window.cityDebug = () => ({...View.info(), pose: {...run.pose}, mode: run.mode, driven: run.pose.g, kind: run.M?.[run.k]?.kind, phase, lv, vr, up, stars: stars(lv), hit: run.hit, ghosts: !!ghosts, S});
 window.cityDebug.skip = s => { for (let t = 0; t < s && run.mode === 'run'; t += .02) advance(.02); for (let t = 0; t < s && ghosts; t += .02) moveGhosts(.02); };      // לבדיקות: מריץ את שעון הסימולציה בלי לצייר

@@ -2,6 +2,10 @@
 const Class = (() => {
   const $ = id => document.getElementById(id), esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c])), mem = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(k)); v === null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { return null; } };
   const {LEVELS, MICRO, make} = Course, TK = 'code-city-3d:teacher', SK = c => 'code-city-3d:class:' + c, now = () => performance.now();
+  // מזהה סודי של המכשיר, כדי שהתוצאות של אותו תלמיד יצטרפו זו לזו
+  const pid = () => { let p = mem('code-city-3d:id'); if (!/^[0-9a-f]{32}$/.test(p || '')) { p = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''); mem('code-city-3d:id', p); } return p; };
+  // כמה תלמידים על אותו טלפון: לכל שם התקדמות משלו. שום דבר לא נמחק, וחזרה לשם הקודם מחזירה אותה
+  const owner = n => { const K = 'code-city-3d', o = mem(K + ':owner'); mem(K + ':owner', n); if (!o || o === n) return false; mem(K + ':p:' + o, mem(K)); mem(K, mem(K + ':p:' + n)); return true; };
   let role = null, ws = null, retry = 0, closed = false, room = null, me = null, held = false, hello = null, up = false;
   const P = new Map();   // id -> {id, name, car, col, on, buf: [[t, x, y, a, v]], cur, st, off}
 
@@ -11,7 +15,7 @@ const Class = (() => {
     w.onopen = () => { retry = 0; up = true; w.send(JSON.stringify(hello())); }; w.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } if (w === ws) on(m); };
     w.onclose = () => { if (w !== ws) return; up = false; net(false); if (!closed) connect.t = setTimeout(() => connect(hello), Math.min(6000, 500 * 1.6 ** retry++) + Math.random() * 400); };
   }
-  const tell = m => { if (ws && ws.readyState === 1 && up) ws.send(JSON.stringify(m)); }, net = v => { $('netoff').hidden = v || !role; };
+  const tell = m => { if (ws && ws.readyState === 1 && up) ws.send(JSON.stringify(m)); }, net = v => { $('netoff').hidden = v || !role || role === 'p'; };
   const stop = () => { closed = true; clearTimeout(connect.t); ws?.close(); ws = null; };
   function put(s) { let q = P.get(s.id); if (!q) P.set(s.id, q = {id: s.id, buf: [], st: {}, off: [0, 0]}); q.name = s.name; q.car = s.car; q.col = s.col; q.on = s.on; if (s.pose) push(q, s.pose); if (s.st) q.st = {...q.st, ...s.st}; if (s.secs != null) { q.secs = s.secs; q.at = now(); } }
   // מציירים באיחור קל ומשלימים בין שני עדכונים, כדי שהתנועה תהיה חלקה גם ברשת איטית
@@ -20,7 +24,8 @@ const Class = (() => {
 
   function on(m) {
     if (m.t === 'opened') { room = {code: m.code, token: m.token, mode: m.mode, at: m.at, urls: m.urls}; mem(TK, {code: m.code, token: m.token, urls: m.urls}); held = m.held; P.clear(); m.list.forEach(put); net(true); teach(); }
-    else if (m.t === 'in') { const first = !me; me = {id: m.id, token: m.token, name: m.name}; mem(SK(room.code), {token: m.token, name: m.name, car: me_.car, col: me_.col}); P.clear(); m.list.filter(s => s.id !== me.id).forEach(put); net(true); if (first) enter(m.mode); hold(m.held); sent = {}; report(true); }
+    else if (m.t === 'in') { const first = !me; me = {id: m.id, token: m.token, name: m.name}; mem('code-city-3d:name', m.name.replace(/ \d+$/, '')); mem(SK(room.code), {token: m.token, name: m.name, car: me_.car, col: me_.col}); P.clear(); m.list.filter(s => s.id !== me.id).forEach(put); net(true); if (first) enter(m.mode); hold(m.held); sent = {}; report(true); }
+    else if (m.t === 'solo') { mem('code-city-3d:name', m.name); if (!me) { unlay(); if (owner(m.name)) Game.swap(); } me = {name: m.name}; sent = {}; report(true); }
     else if (m.t === 'no') refuse(m.why);
     else if (m.t === 'r') { if (m.s.id !== me?.id) put(m.s); draw(); }
     else if (m.t === 'gone') { P.delete(m.id); if (focus === m.id) look(null); draw(); }
@@ -32,7 +37,7 @@ const Class = (() => {
     else if (m.t === 'closed') { stop(); mem(TK, null); P.clear(); m.list.forEach(put); showReport(true); }
   }
   const WHY = {gone: 'אין חדר עם הקוד הזה. בדקו את הקוד על המסך של המורה.', full: 'החדר מלא.', name: 'צריך שם של שתי אותיות לפחות.', token: 'החדר הזה נפתח ממחשב אחר.'};
-  function refuse(why) { stop(); if (role === 't') { mem(TK, null); role = null; home(); return; } if (me) return bye('gone'); role = null; joinForm(room?.code, WHY[why] || 'לא הצלחנו להצטרף. נסו שוב.'); }
+  function refuse(why) { stop(); if (role === 'p') { role = null; return nameForm(WHY[why] || 'השמירה לא זמינה כרגע. נסו שוב.'); } if (role === 't') { mem(TK, null); role = null; home(); return; } if (me) return bye('gone'); role = null; joinForm(room?.code, WHY[why] || 'לא הצלחנו להצטרף. נסו שוב.'); }
   function overlay(h, c = '') { const e = $('gate'); e.className = c; e.innerHTML = `<div class="gc">${h}</div>`; e.hidden = false; } const unlay = () => { $('gate').hidden = true; };
 
   /* ---------- מסך הפתיחה וההצטרפות ---------- */
@@ -40,25 +45,26 @@ const Class = (() => {
     let ok = false; try { const r = await fetch('api/class', {cache: 'no-store'}); ok = r.ok && (await r.json()).ok === true; } catch {} if (!ok) return;
     api.server = true; const c = new URLSearchParams(location.search).get('r'), t = mem(TK); if (c && /^\d{4}$/.test(c)) return joinForm(c); if (t?.code) { role = 't'; return connect(() => ({t: 'open', resume: 1, code: room?.code || t.code, token: room?.token || t.token})); } home();
   }
-  function home() { overlay(`<h1>Code City 3D</h1><button class="go1" data-h="open">פתיחת כיתה<small>מסך המורה, להקרנה</small></button><button data-h="join">הצטרפות עם קוד<small>לתלמידים</small></button><button data-h="solo">משחק לבד</button>`, 'home'); }
+  function home() { overlay(`<h1>Code City 3D</h1><button class="go1" data-h="open">פתיחת כיתה<small>מסך המורה, להקרנה</small></button><button data-h="join">הצטרפות עם קוד<small>לתלמידים</small></button><button data-h="solo">תרגול עצמי<small>לתלמידים, בלי שיעור פתוח</small></button><a href="dashboard">תוצאות התלמידים, למורה</a>`, 'home'); }
+  function nameForm(err = '') { overlay(`<form id="nf"><h2>איך קוראים לך?</h2>${err ? `<p class="jerr" role="alert">${esc(err)}</p>` : ''}<div class="jr one"><label>שם פרטי ואות ראשונה של שם המשפחה<input id="nn" maxlength="24" minlength="2" required autocomplete="off" enterkeyhint="go" value="${esc(mem('code-city-3d:name') || '')}"></label></div><p>המורה יראה את השם ואת ההתקדמות שלך. כדי להמשיך מאיפה שהפסקת, כותבים בדיוק את אותו שם.</p><button class="go1">מתחילים</button></form>`); $('nf').onsubmit = e => { e.preventDefault(); const n = $('nn').value.trim(); if (n.length < 2) return; me = null; role = 'p'; $('nf').querySelector('.go1').textContent = 'מתחברים…'; connect(() => ({t: 'solo', name: n, pid: pid()})); }; }
   let me_ = {car: 'sport', col: 0};
   function joinForm(code = '', err = '') {
     const old = (code && mem(SK(code))) || {}; me_ = {car: old.car || 'sport', col: old.col ?? Math.floor(Math.random() * 7)}; const {CARS, COLORS} = Game; $('gate').className = 'join';
-    $('gate').innerHTML = `<form class="gc" id="jf"><h2>מצטרפים לכיתה</h2>${err ? `<p class="jerr" role="alert">${esc(err)}</p>` : ''}<div class="jr"><label>קוד החדר<input id="jc" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required autocomplete="off" value="${esc(code)}"></label><label>השם שלך<input id="jn" maxlength="18" minlength="2" required autocomplete="off" enterkeyhint="go" value="${esc(old.name || '')}"></label></div><div class="jcars" role="group" aria-label="רכב">${CARS.map(([k, t]) => `<button type="button" data-jcar="${k}">${t}</button>`).join('')}</div><div class="jcols" role="group" aria-label="צבע">${COLORS.map(([c, t], i) => `<button type="button" data-jcol="${i}" aria-label="${t}" style="--c:${c}"></button>`).join('')}</div><button class="go1">נכנסים</button></form>`; $('gate').hidden = false;
+    $('gate').innerHTML = `<form class="gc" id="jf"><h2>מצטרפים לכיתה</h2>${err ? `<p class="jerr" role="alert">${esc(err)}</p>` : ''}<div class="jr"><label>קוד החדר<input id="jc" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required autocomplete="off" value="${esc(code)}"></label><label>השם שלך<input id="jn" maxlength="24" minlength="2" required autocomplete="off" enterkeyhint="go" value="${esc(old.name || mem('code-city-3d:name') || '')}"></label></div><div class="jcars" role="group" aria-label="רכב">${CARS.map(([k, t]) => `<button type="button" data-jcar="${k}">${t}</button>`).join('')}</div><div class="jcols" role="group" aria-label="צבע">${COLORS.map(([c, t], i) => `<button type="button" data-jcol="${i}" aria-label="${t}" style="--c:${c}"></button>`).join('')}</div><p class="jn2">המורה יראה את השם ואת ההתקדמות שלך.</p><button class="go1">נכנסים</button></form>`; $('gate').hidden = false;
     document.body.classList.add('joining'); const paint = () => { $('jf').querySelectorAll('[data-jcar]').forEach(b => b.setAttribute('aria-pressed', b.dataset.jcar === me_.car)); $('jf').querySelectorAll('[data-jcol]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.jcol === me_.col)); Game.dress(me_.car, me_.col); }; paint(); View.setMode('free'); Game.place();
     $('jf').onclick = e => { const b = e.target.closest('[data-jcar],[data-jcol]'); if (!b) return; if (b.dataset.jcar) me_.car = b.dataset.jcar; else me_.col = +b.dataset.jcol; paint(); };
-    $('jf').onsubmit = e => { e.preventDefault(); const c = $('jc').value.trim(), n = $('jn').value.trim(); if (!/^\d{4}$/.test(c) || n.length < 2) return; room = {code: c}; role = 's'; const tok = mem(SK(c))?.token; $('jf').querySelector('.go1').textContent = 'מתחברים…'; connect(() => ({t: 'join', code: c, name: me?.name || n, car: me_.car, col: me_.col, token: me?.token || tok})); };
+    $('jf').onsubmit = e => { e.preventDefault(); const c = $('jc').value.trim(), n = $('jn').value.trim(); if (!/^\d{4}$/.test(c) || n.length < 2) return; room = {code: c}; role = 's'; const tok = mem(SK(c))?.token; $('jf').querySelector('.go1').textContent = 'מתחברים…'; connect(() => ({t: 'join', code: c, name: me?.name || n, car: me_.car, col: me_.col, token: me?.token || tok, pid: pid()})); };
   }
   function enter(mode) { document.body.classList.remove('joining'); document.body.classList.add('cls'); unlay(); Game.enter(SK(room.code) + ':save', mode, me_.car, me_.col); View.setMode('chase'); }
   function hold(v) { held = v; Game.hold(v && role === 's'); document.body.classList.toggle('held', v); if (role === 's') $('hold').hidden = !v; if (role === 't') { $('tHold').textContent = v ? 'ממשיכים' : 'עצרו את כולם'; $('tHold').classList.toggle('on', v); $('tHeld').hidden = !v; } }
   function bye(why) { const st = Game.prog(), done = Object.values(st.stars).filter(s => s[0]).length, sum = Object.values(st.stars).reduce((a, s) => a + s[0] + s[1] + s[2], 0); role = null; $('hold').hidden = true; Game.hold(false); P.clear(); View.fleet([]); labels([]);
     overlay(why === 'kick' ? '<h2>יצאתם מהחדר</h2><p>אפשר להצטרף שוב עם הקוד.</p><button class="go1" data-h="join">הצטרפות מחדש</button>' : why === 'done' ? `<h2>השיעור נגמר</h2><p class="big">${done} שלבים · ${sum} כוכבים</p><button class="go1" data-h="keep">להמשיך לשחק</button>` : '<h2>החדר נסגר</h2><p>מה שעשיתם נשמר בטלפון הזה.</p><button class="go1" data-h="keep">להמשיך לשחק</button><button data-h="join">הצטרפות לחדר אחר</button>'); if (why !== 'done') me = null; }
-  $('gate').addEventListener('click', e => { const h = e.target.closest('[data-h]')?.dataset.h; if (!h) return; if (h === 'solo') { unlay(); } else if (h === 'keep') { unlay(); Game.adopt(); me = null; document.body.classList.remove('cls'); } else if (h === 'join') { me = null; joinForm(''); } else if (h === 'open') overlay('<h2>איזה מסלול לכיתה?</h2><button class="go1" data-h="micro">מיקרו־הוראה<small>5 שלבים, כ־15 דקות</small></button><button data-h="full">המסלול המלא<small>12 שלבים</small></button>', 'home'); else if (h === 'micro' || h === 'full') { role = 't'; connect(() => room?.token ? {t: 'open', resume: 1, code: room.code, token: room.token} : {t: 'open', mode: h}); } });
+  $('gate').addEventListener('click', e => { const h = e.target.closest('[data-h]')?.dataset.h; if (!h) return; if (h === 'solo') nameForm(); else if (h === 'keep') { unlay(); const n = mem('code-city-3d:name') || me?.name; owner(n); Game.adopt(); me = {name: n}; role = 'p'; connect(() => ({t: 'solo', name: n, pid: pid()})); document.body.classList.remove('cls'); } else if (h === 'join') { me = null; joinForm(''); } else if (h === 'open') overlay('<h2>איזה מסלול לכיתה?</h2><button class="go1" data-h="micro">מיקרו־הוראה<small>5 שלבים, כ־15 דקות</small></button><button data-h="full">המסלול המלא<small>12 שלבים</small></button>', 'home'); else if (h === 'micro' || h === 'full') { role = 't'; connect(() => room?.token ? {t: 'open', resume: 1, code: room.code, token: room.token} : {t: 'open', mode: h}); } });
 
   /* ---------- תלמיד: שולח מיקום ומצב ---------- */
   let sent = {}, pt = 0, stT = 0, pk = '';
   function report(force) { const s = Game.state(), d = {}; for (const k in s) { const j = JSON.stringify(s[k]); if (force || sent[k] !== j) { d[k] = s[k]; sent[k] = j; } } if (Object.keys(d).length) tell({t: 's', ...d}); }
-  function student() { if (role !== 's' || !me) return; const t = now(), p = Game.pose(); if (up) { if (t - pt > 100) { const d = [+p.x.toFixed(2), +p.y.toFixed(2), +p.a.toFixed(1), +(p.v || 0).toFixed(1)], k = d.join(); if (k !== pk) { pk = k; pt = t; tell({t: 'p', d}); } } if (t - stT > 350) { stT = t; report(); } }
+  function student() { if (role === 'p') { if (me && up && now() - stT > 1500) { stT = now(); report(); } return; } if (role !== 's' || !me) return; const t = now(), p = Game.pose(); if (up) { if (t - pt > 100) { const d = [+p.x.toFixed(2), +p.y.toFixed(2), +p.a.toFixed(1), +(p.v || 0).toFixed(1)], k = d.join(); if (k !== pk) { pk = k; pt = t; tell({t: 'p', d}); } } if (t - stT > 350) { stT = t; report(); } }
     if (Game.busy()) { View.fleet([]); return labels([]); } const mine = Game.state(); fleet(p, slot(me.id, mine.lv, mine.mode === 'idle'), .1); }
 
   /* ---------- סידור הרכבים: מי שממתין באותה נקודת זינוק עומד בטור, ומי שנוסע מתקרב למסלול המדויק ---------- */
@@ -113,7 +119,6 @@ const Class = (() => {
   }
 
   /* ---------- דוח כיתתי ---------- */
-  const ERR = {few: 'חסרה חזרה בלולאה', many: 'יש חזרה מיותרת בלולאה', inside: 'פקודה נכנסה בטעות ללולאה', outside: 'פקודה נשארה מחוץ ללולאה', dir: 'בלבול בין ימינה לשמאלה', long: 'מרחק ארוך מדי', short: 'מרחק קצר מדי', order: 'סדר הפקודות', noturn: 'חסרה פנייה', need: 'המסלול נכון, אבל בלי לולאה', nofwd: 'חסר קטע נסיעה אחרי פנייה', extra: 'פקודה מיותרת', crash: 'התנגשות', pick: 'חיזוי שגוי של נקודת העצירה', other: 'המסלול לא הגיע ליעד'};
   function data() { const tr = room.mode === 'micro' ? MICRO : LEVELS.map((_, i) => i), l = live(), E = {}; for (const q of l) for (const [k, v] of Object.entries(q.st.errs || {})) { const [i, e] = k.split(':'), x = E[e] ||= {n: 0, who: new Set(), lv: {}}; x.n += v; x.who.add(q.id); x.lv[i] = (x.lv[i] || 0) + v; } return {tr, l, hard: Object.entries(E).sort((a, b) => b[1].who.size - a[1].who.size || b[1].n - a[1].n).slice(0, 3)}; }
   const mins = q => Math.max(1, Math.round(((q.secs || 0) + (q.on && q.at && !closed ? (now() - q.at) / 1000 : 0)) / 60));
   function showReport(end) { const {tr, l, hard} = data(), S = (q, i) => (q.st.stars || {})[i] || [0, 0, 0], n = l.length;
